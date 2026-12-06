@@ -70,18 +70,26 @@ const tools: Record<
     needsApproval: true,
     async caller({ path, page = 0 }: { path: string; page: number }) {
       const resolved = resolve(ROOT, path);
-      if (!isInsideRoot(resolved) || basename(resolved).startsWith(".env")) {
-        return {
-          error: "access denied: path is outside the project or secret",
-        };
-      }
+
+      const checkProperFile = (resolvedPath: string) => {
+        if (
+          !isInsideRoot(resolvedPath) ||
+          basename(resolvedPath).startsWith(".env")
+        ) {
+          return {
+            error: "access denied: path is outside the project or secret",
+          };
+        }
+      };
+
+      const denied = checkProperFile(resolved);
+      if (denied) return denied;
 
       const file = Bun.file(resolved);
       if (!(await file.exists())) return { error: "file doesn't exist" };
 
-      if (!isInsideRoot(await realpath(resolved))) {
-        return { error: "access denied: path is outside the project" };
-      }
+      const deniedReal = checkProperFile(await realpath(resolved));
+      if (deniedReal) return deniedReal;
 
       const fileText = await file.text();
       const totalPages = Math.ceil(fileText.length / READ_FILE_PAGE_CHAR_LIMIT);
@@ -152,7 +160,10 @@ type ChatResponse = {
   }[];
 };
 
-async function callModel(messages: Messages[]): Promise<ChatResponse> {
+async function callModel(
+  messages: Messages[],
+  { toolsEnabled }: { toolsEnabled: boolean },
+): Promise<ChatResponse> {
   const response = await fetch(
     "https://openrouter.ai/api/v1/chat/completions",
     {
@@ -165,7 +176,9 @@ async function callModel(messages: Messages[]): Promise<ChatResponse> {
         model: "deepseek/deepseek-v4.1-flash",
         messages,
         max_tokens: 2000,
-        tools: Object.values(tools).map((tool) => tool.schema),
+        tools: toolsEnabled
+          ? Object.values(tools).map((tool) => tool.schema)
+          : [],
       }),
     },
   );
@@ -225,7 +238,16 @@ try {
       break;
     }
 
-    const { choices } = await callModel(messages);
+    if (iteration === MAX_ITERATION - 1) {
+      messages.push({
+        role: "user",
+        content: "You're out of tool calls, answer now with what you have",
+      });
+    }
+
+    const { choices } = await callModel(messages, {
+      toolsEnabled: iteration < MAX_ITERATION - 1,
+    });
     const choice = choices[0]!;
 
     messages.push(choice.message);
