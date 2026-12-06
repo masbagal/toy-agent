@@ -3,7 +3,9 @@ import { basename, resolve, sep } from "node:path";
 
 console.log("Hello via Bun!");
 
+const MAX_ITERATION = 5;
 const ROOT = await realpath(import.meta.dir);
+const READ_FILE_PAGE_CHAR_LIMIT = 20_000;
 
 function isInsideRoot(p: string) {
   return p === ROOT || p.startsWith(ROOT + sep);
@@ -14,6 +16,10 @@ type ToolName = "getWeather" | "doNothing" | "readFile";
 type Messages =
   | {
       role: "user";
+      content: string;
+    }
+  | {
+      role: "system";
       content: string;
     }
   | { role: "tool"; tool_call_id: string; content: string }
@@ -62,7 +68,7 @@ const tools: Record<
   },
   readFile: {
     needsApproval: true,
-    async caller({ path }: { path: string }) {
+    async caller({ path, page = 0 }: { path: string; page: number }) {
       const resolved = resolve(ROOT, path);
       if (!isInsideRoot(resolved) || basename(resolved).startsWith(".env")) {
         return {
@@ -77,12 +83,24 @@ const tools: Record<
         return { error: "access denied: path is outside the project" };
       }
 
-      return await file.text();
+      const fileText = await file.text();
+      const totalPages = Math.ceil(fileText.length / READ_FILE_PAGE_CHAR_LIMIT);
+      const pageText = fileText.slice(
+        page * READ_FILE_PAGE_CHAR_LIMIT,
+        (page + 1) * READ_FILE_PAGE_CHAR_LIMIT,
+      );
+
+      return {
+        page,
+        pageText,
+        totalPages,
+      };
     },
     schema: {
       type: "function",
       function: {
-        description: "Get the file content based on given path",
+        description:
+          "Get the file content based on given path, chunked per page for better reading, each page contains 20,000 character",
         name: "readFile",
         parameters: {
           type: "object",
@@ -90,6 +108,10 @@ const tools: Record<
             path: {
               description: "path to the file",
               type: "string",
+            },
+            page: {
+              description: "current page to be read of the file",
+              type: "number",
             },
           },
           required: ["path"],
@@ -110,7 +132,13 @@ const tools: Record<
   },
 };
 
-const messages: Messages[] = [{ role: "user", content: Bun.argv[2] || "" }];
+const messages: Messages[] = [
+  {
+    role: "system",
+    content: `You are a helpful agent, but with some limitation. You only have ${MAX_ITERATION} iteration to solve the task`,
+  },
+  { role: "user", content: Bun.argv[2] || "" },
+];
 
 type ToolCall = {
   id: string;
@@ -152,8 +180,6 @@ async function callModel(messages: Messages[]): Promise<ChatResponse> {
   }
   return result;
 }
-
-const MAX_ITERATION = 5;
 
 async function runTool(toolCall: ToolCall): Promise<Messages> {
   const { name, arguments: rawArgs } = toolCall.function;
