@@ -1,5 +1,7 @@
+import { $ } from "bun";
 import { realpath } from "node:fs/promises";
-import { basename, resolve, sep } from "node:path";
+import { basename, relative, resolve, sep } from "node:path";
+import { ripgrep } from "ripgrep";
 
 console.log("Hello via Bun!");
 
@@ -11,7 +13,22 @@ function isInsideRoot(p: string) {
   return p === ROOT || p.startsWith(ROOT + sep);
 }
 
-type ToolName = "getWeather" | "doNothing" | "readFile";
+function checkProperFile(resolvedPath: string) {
+  if (
+    !isInsideRoot(resolvedPath) ||
+    basename(resolvedPath).startsWith(".env")
+  ) {
+    return {
+      error: "access denied: path is outside the project or secret",
+    };
+  }
+}
+
+const GREP_MAX_CONTEXT = 5;
+const FIND_FILE_MAX_RESULTS = 100;
+const GREP_MAX_MATCHES_PER_FILE = 50;
+
+type ToolName = "getWeather" | "doNothing" | "readFile" | "findFile" | "grep";
 
 type Messages =
   | {
@@ -66,21 +83,158 @@ const tools: Record<
       },
     },
   },
+  grep: {
+    async caller({
+      pattern,
+      path = ".",
+      glob,
+      ignoreCase,
+      context,
+      filesOnly,
+    }: {
+      pattern: string;
+      path?: string;
+      glob?: string;
+      ignoreCase?: boolean;
+      context?: number;
+      filesOnly?: boolean;
+    }) {
+      const resolved = resolve(ROOT, path);
+      const denied = checkProperFile(resolved);
+      if (denied) return denied;
+
+      let real: string;
+      try {
+        real = await realpath(resolved);
+      } catch {
+        return { error: "path doesn't exist" };
+      }
+      const deniedReal = checkProperFile(real);
+      if (deniedReal) return deniedReal;
+
+      const args = [
+        "--line-number",
+        "--color=never",
+        `--max-count=${GREP_MAX_MATCHES_PER_FILE}`,
+        "--max-columns=300", // minified files have 100k-char lines
+      ];
+      if (ignoreCase) args.push("--ignore-case");
+      if (filesOnly) args.push("--files-with-matches");
+      if (context && context > 0) {
+        args.push(
+          `--context=${Math.min(Math.floor(context), GREP_MAX_CONTEXT)}`,
+        );
+      }
+      if (glob) args.push(`--glob=${glob}`);
+      args.push("--", pattern, relative(ROOT, resolved) || ".");
+
+      const { code, stdout, stderr } = await ripgrep(args, {
+        buffer: true,
+        preopens: { ".": ROOT },
+      });
+      if (code === 1) return { matches: "no matches" };
+      if (code !== 0) return { error: stderr.trim() };
+
+      const truncated = stdout.length > READ_FILE_PAGE_CHAR_LIMIT;
+      return {
+        matches: stdout.slice(0, READ_FILE_PAGE_CHAR_LIMIT),
+        ...(truncated && {
+          note: "output truncated: narrow the search with path, glob or a more specific pattern",
+        }),
+      };
+    },
+    schema: {
+      type: "function",
+      function: {
+        description:
+          "Search file contents in the project with ripgrep. Returns matching lines as `path:line:text`. Respects .gitignore and skips hidden files. Start with filesOnly to see where something appears, then search one file with context.",
+        name: "grep",
+        parameters: {
+          type: "object",
+          properties: {
+            pattern: {
+              description:
+                "Rust regex to search for, e.g. `fn \\w+` or `TODO|FIXME`. Escape regex characters such as ( . [ to match them literally.",
+              type: "string",
+            },
+            path: {
+              description:
+                "File or directory to search, relative to the project root. Defaults to the whole project.",
+              type: "string",
+            },
+            glob: {
+              description:
+                "Only search files matching this glob, e.g. `*.ts` or `src/**`. Prefix with ! to exclude, e.g. `!*.test.ts`.",
+              type: "string",
+            },
+            ignoreCase: {
+              description: "Match without regard to upper or lower case.",
+              type: "boolean",
+            },
+            context: {
+              description: `Lines to show before and after each match, at most ${GREP_MAX_CONTEXT}.`,
+              type: "number",
+            },
+            filesOnly: {
+              description:
+                "Return only the names of files that match, not the matching lines.",
+              type: "boolean",
+            },
+          },
+          required: ["pattern"],
+        },
+      },
+    },
+  },
+  findFile: {
+    async caller({ filename }: { filename: string }) {
+      const args = [
+        "--color=never",
+        `--max-results=${FIND_FILE_MAX_RESULTS}`,
+        // "--" ends the flags, so a filename like "--exec=rm" is a pattern, not a command
+        "--",
+        filename,
+      ];
+      // .cwd(ROOT): search the project even if the agent was started from another folder
+      // .nothrow(): a bad regex should come back to the model as an error, not throw
+      const out = await $`fd ${args}`.cwd(ROOT).quiet().nothrow();
+      if (out.exitCode !== 0) return { error: out.stderr.toString().trim() };
+
+      const files = out.stdout.toString().trim();
+      if (!files) return { files: "no files found" };
+
+      const lines = files.split("\n");
+      return {
+        files,
+        ...(lines.length >= FIND_FILE_MAX_RESULTS && {
+          note: `showing the first ${FIND_FILE_MAX_RESULTS} results: use a more specific pattern`,
+        }),
+      };
+    },
+    schema: {
+      type: "function",
+      function: {
+        description:
+          "Find files in the project by name. Returns matching paths, one per line. Respects .gitignore and skips hidden files.",
+        name: "findFile",
+        parameters: {
+          type: "object",
+          properties: {
+            filename: {
+              description:
+                "Regex matched against the file name, e.g. `index` or `\\.test\\.ts$`. Escape . to match a literal dot.",
+              type: "string",
+            },
+          },
+          required: ["filename"],
+        },
+      },
+    },
+  },
   readFile: {
     needsApproval: true,
     async caller({ path, page = 0 }: { path: string; page: number }) {
       const resolved = resolve(ROOT, path);
-
-      const checkProperFile = (resolvedPath: string) => {
-        if (
-          !isInsideRoot(resolvedPath) ||
-          basename(resolvedPath).startsWith(".env")
-        ) {
-          return {
-            error: "access denied: path is outside the project or secret",
-          };
-        }
-      };
 
       const denied = checkProperFile(resolved);
       if (denied) return denied;
@@ -88,6 +242,7 @@ const tools: Record<
       const file = Bun.file(resolved);
       if (!(await file.exists())) return { error: "file doesn't exist" };
 
+      // there's a chance that user can disguise .env file with symlink??? WTF
       const deniedReal = checkProperFile(await realpath(resolved));
       if (deniedReal) return deniedReal;
 
