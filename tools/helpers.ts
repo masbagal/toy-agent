@@ -1,5 +1,5 @@
-import { basename, relative, resolve, sep } from "node:path";
-import { ROOT } from "..";
+import { basename, sep } from "node:path";
+import { ROOT } from "../root";
 
 function isInsideRoot(p: string) {
   return p === ROOT || p.startsWith(ROOT + sep);

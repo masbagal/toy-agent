@@ -1,4 +1,4 @@
-import { ROOT } from "..";
+import { ROOT } from "../root";
 
 const FIND_FILE_MAX_RESULTS = 100;
 

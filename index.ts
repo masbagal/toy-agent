@@ -1,10 +1,9 @@
-import { realpath } from "node:fs/promises";
+export { ROOT } from "./root";
 import { tools } from "./tools";
 
 console.log("Hello via Bun!");
 
 const MAX_ITERATION = 20;
-export const ROOT = await realpath(import.meta.dir);
 
 type Messages =
   | {

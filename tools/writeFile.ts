@@ -3,7 +3,7 @@
 
 import { dirname, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
-import { ROOT } from "..";
+import { ROOT } from "../root";
 import { checkProperFile } from "./helpers";
 
 async function exists(p: string) {

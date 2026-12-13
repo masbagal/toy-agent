@@ -1,6 +1,6 @@
 import { basename, relative, resolve, sep } from "node:path";
 import { realpath } from "node:fs/promises";
-import { ROOT } from "..";
+import { ROOT } from "../root";
 import { checkProperFile } from "./helpers";
 import { ripgrep } from "ripgrep";
 

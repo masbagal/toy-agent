@@ -1,4 +1,4 @@
-import { ROOT } from "..";
+import { ROOT } from "../root";
 
 export const shellCommand = async ({
   shellCommand,

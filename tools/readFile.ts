@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { checkProperFile } from "./helpers";
-import { ROOT } from "..";
+import { ROOT } from "../root";
 
 const READ_FILE_PAGE_CHAR_LIMIT = 20_000;
 
