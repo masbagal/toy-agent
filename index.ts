@@ -3,7 +3,7 @@ import { tools } from "./tools";
 
 console.log("Hello via Bun!");
 
-const MAX_ITERATION = 10;
+const MAX_ITERATION = 20;
 export const ROOT = await realpath(import.meta.dir);
 
 type Messages =
@@ -120,7 +120,7 @@ async function runTool(toolCall: ToolCall): Promise<Messages> {
   }
 }
 
-try {
+if (import.meta.main) try {
   for (let iteration = 0; ; iteration++) {
     if (iteration >= MAX_ITERATION) {
       console.log("Max iteration reached");

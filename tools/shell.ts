@@ -12,7 +12,7 @@ export const shellCommand = async ({
   });
   await process.exited;
 
-  if (process.exitCode === 0)
+  if (process.exitCode !== 0)
     return {
       error: "shell command returned an error",
       detail: await process.stdout.text(),
