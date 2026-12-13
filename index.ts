@@ -28,7 +28,13 @@ const GREP_MAX_CONTEXT = 5;
 const FIND_FILE_MAX_RESULTS = 100;
 const GREP_MAX_MATCHES_PER_FILE = 50;
 
-type ToolName = "getWeather" | "doNothing" | "readFile" | "findFile" | "grep";
+type ToolName =
+  | "getWeather"
+  | "doNothing"
+  | "readFile"
+  | "findFile"
+  | "grep"
+  | "shell";
 
 type Messages =
   | {
@@ -182,6 +188,41 @@ const tools: Record<
             },
           },
           required: ["pattern"],
+        },
+      },
+    },
+  },
+  shell: {
+    async caller({ shellCommand }: { shellCommand: string }) {
+      const process = Bun.spawn(["bash", "-c", shellCommand], {
+        cwd: ROOT,
+        stdin: "pipe",
+        stdout: "pipe",
+      });
+      await process.exited;
+
+      if (process.exitCode === 0)
+        return {
+          error: "shell command returned an error",
+          detail: await process.stdout.text(),
+        };
+
+      return { result: await process.stdout.text() };
+    },
+    schema: {
+      type: "function",
+      function: {
+        description:
+          "Run a shell command to do various things like git operation or run the available script in the package",
+        name: "shell",
+        parameters: {
+          type: "object",
+          properties: {
+            shellCommand: {
+              type: "string",
+            },
+          },
+          required: ["filename"],
         },
       },
     },
